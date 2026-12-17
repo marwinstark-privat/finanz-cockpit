@@ -79,3 +79,7 @@ dialog h2 { margin-top: 0; overflow-wrap: anywhere; }
 .kategorie .zeile { border: 0; font-weight: 400; min-height: 0; padding: 0; }
 .zeile .knopf { width: auto; min-height: 44px; margin: 0; padding: 8px 12px; }
 [hidden] { display: none !important; }
+.gegenueber td:first-child { width: 46%; overflow-wrap: anywhere; padding-right: 8px; }
+.gegenueber td:not(:first-child) { white-space: nowrap; vertical-align: top; }
+.gegenueber small { display: block; color: var(--leise); font-weight: 400; }
+.gegenueber tr:last-child td { border-bottom: 0; }

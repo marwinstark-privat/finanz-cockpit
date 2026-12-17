@@ -51,9 +51,32 @@ const Rechnen = (() => {
              tagesbetrag: euro(tagesbetrag(daten.budget, heute)) };
   }
 
-  function verfuegbar(konten) {
-    return { geld: euro(konten.reduce((s, k) => s + cent(k.saldo) + cent(k.vorgemerkt), 0)),
-             dispo: euro(konten.reduce((s, k) => s + cent(k.dispo), 0)) };
+  // Bargeld: zuletzt gezaehlter Bestand plus alles, was seitdem bar dazukam oder wegging. null, wenn nie gezaehlt.
+  // daten.bargeld: {betrag, zeit, tag, korrekturen: [{zeit, tag, betrag}]}
+  // Am Tag des Zaehlens gilt: Abhebungen und bare Einnahmen sind schon mitgezaehlt, spaeter angelegte Eintraege nicht.
+  function bargeld(daten, heute) {
+    const b = daten.bargeld;
+    if (!b) return null;
+    const bewegungen = [
+      ...b.korrekturen.map((k) => ({ tag: k.tag, betrag: k.betrag, name: "Von Hand geändert" })),
+      ...daten.eintraege.filter((e) => e.bar && (e.angelegt || "") > b.zeit && e.tag >= b.tag && e.tag <= heute)
+        .map((e) => ({ tag: e.tag, betrag: e.betrag, name: e.notiz || e.kategorie })),
+      ...daten.buchungen.filter((x) => x.abhebung && x.kauftag > b.tag).map((x) => ({ tag: x.kauftag, betrag: -x.betrag, name: "Abgehoben, " + x.bank })),
+    ];
+    for (const g of daten.geplant.filter((x) => x.bar)) {
+      for (let t = plusMonate(b.tag, 0, g.tag); t <= heute; t = plusMonate(t, 1, g.tag)) {
+        if (t > b.tag && (!g.ab || t >= g.ab)) bewegungen.push({ tag: t, betrag: g.betrag, name: g.titel });
+      }
+    }
+    bewegungen.sort((x, y) => (x.tag < y.tag ? 1 : x.tag > y.tag ? -1 : 0));
+    return { stand: euro(bewegungen.reduce((s, x) => s + cent(x.betrag), cent(b.betrag))), bewegungen };
+  }
+
+  // Konten plus Bargeld. Der Dispo bleibt getrennt.
+  function verfuegbar(daten, heute) {
+    const bar = bargeld(daten, heute);
+    return { geld: euro(daten.konten.reduce((s, k) => s + cent(k.saldo) + cent(k.vorgemerkt), bar ? cent(bar.stand) : 0)),
+             dispo: euro(daten.konten.reduce((s, k) => s + cent(k.dispo), 0)) };
   }
 
   // Monatsuebersicht. Bar erhaltenes Geld steht getrennt, weil es kein Konto zeigt.
@@ -72,6 +95,19 @@ const Rechnen = (() => {
              uebrig: euro(s.einnahmen + s.fix + s.variabel + s.sparen + s.pruefen) };
   }
 
+  // Feste Einnahmen und Ausgaben, alles auf einen Monat umgerechnet (z. B. halbjaehrlich geteilt durch 6).
+  function fixMonat(daten) {
+    const laufend = daten.reihen.filter((r) => r.status !== "beendet" && !r.ohneName && (r.takt !== "jaehrlich" || r.bestaetigt))
+      .map((r) => ({ name: r.name, art: r.art, monate: r.monate, betrag: euro(cent(r.betrag) / r.monate) }));
+    const geplant = daten.geplant.map((g) => ({ name: g.titel, art: g.bar ? "einnahme" : "sparen", monate: 1, betrag: g.betrag, bar: Boolean(g.bar) }));
+    const teil = (...arten) => [...laufend, ...geplant].filter((x) => arten.includes(x.art)).sort((a, b) => Math.abs(b.betrag) - Math.abs(a.betrag));
+    const summe = (liste) => euro(liste.reduce((s, x) => s + cent(x.betrag), 0));
+    const einnahmen = teil("einnahme"), ausgaben = teil("fix"), sparen = teil("sparen", "umbuchung");
+    const s = { einnahmen: summe(einnahmen), ausgaben: summe(ausgaben), sparen: summe(sparen) };
+    const bleibt = euro(cent(s.einnahmen) + cent(s.ausgaben));
+    return { einnahmen, ausgaben, sparen, summen: { ...s, bleibt, nachSparen: euro(cent(bleibt) + cent(s.sparen)) } };
+  }
+
   // Alle erwarteten Zahlungen nach heute bis einschliesslich ziel.
   function termine(daten, heute, ziel) {
     const liste = [];
@@ -88,7 +124,7 @@ const Rechnen = (() => {
       eintragen(r.naechste, r.monate, r.tag, cent(r.betrag), r.name);
     }
     for (const g of daten.geplant) {
-      if (g.bar) continue;
+      if (g.bar && !daten.bargeld) continue; // ohne Bargeld-Bestand zaehlen nur die Konten
       const diesen = plusMonate(heute, 0, g.tag);
       eintragen(diesen > heute ? diesen : plusMonate(heute, 1, g.tag), 1, g.tag, cent(g.betrag), g.titel);
     }
@@ -100,7 +136,7 @@ const Rechnen = (() => {
     const proTag = summeVariabel(daten, plus(heute, -29), heute, true) / 30;
     const jeTag = {};
     for (const t of termine(daten, heute, ziel)) jeTag[t.tag] = (jeTag[t.tag] || 0) + t.betrag;
-    let stand = cent(verfuegbar(daten.konten).geld);
+    let stand = cent(verfuegbar(daten, heute).geld);
     let tief = { tag: heute, stand };
     const verlauf = [{ tag: heute, stand: euro(stand) }];
     for (let n = nr(heute) + 1; n <= nr(ziel); n++) {
@@ -112,5 +148,5 @@ const Rechnen = (() => {
     return { stand: euro(stand), tiefster: { tag: tief.tag, stand: euro(tief.stand) }, trendProTag: euro(proTag), verlauf };
   }
 
-  return { plusMonate, plusTage: plus, tagesbetrag: (s, t) => euro(tagesbetrag(s, t)), beginn, variable, budget, verfuegbar, monat, termine, prognose };
+  return { plusMonate, plusTage: plus, tagesbetrag: (s, t) => euro(tagesbetrag(s, t)), beginn, variable, budget, bargeld, verfuegbar, monat, fixMonat, termine, prognose };
 })();

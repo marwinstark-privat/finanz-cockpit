@@ -17,7 +17,7 @@
       else if (k in e && k !== "list") e[k] = w;
       else e.setAttribute(k, w);
     }
-    e.append(...kinder.flat().filter((x) => x !== null && x !== undefined && x !== false));
+    e.append(...kinder.flat(2).filter((x) => x !== null && x !== undefined && x !== false));
     return e;
   }
   function s(art, eigenschaften, ...kinder) {
@@ -195,7 +195,7 @@
       h("span", null, name(b), h("small", null, `${datum(b.kauftag, false)} · ${b.bank} · ${art}`)), h("span", null, geld(b.betrag)));
   }
   const eintragZeile = (b) => h("button", { className: "zeile", type: "button", onclick: () => eintragen(b.eintrag) },
-    h("span", null, name(b), h("small", null, `${datum(b.kauftag, false)} · ${b.kategorie}`)), h("span", null, geld(b.betrag)));
+    h("span", null, name(b), h("small", null, `${datum(b.kauftag, false)} · ${b.kategorie}${b.eintrag.bar ? " · bar" : ""}`)), h("span", null, geld(b.betrag)));
   function buchungsListe(liste, anzahl = 40) {
     const kasten = h("div");
     const mehr = (bis) => kasten.replaceChildren(...liste.slice(0, bis).map((b) => (b.eintrag ? eintragZeile(b) : buchungsZeile(b))),
@@ -233,28 +233,60 @@
       }) }, "Speichern"));
   }
 
+  // ---------- Bargeld ----------
+
+  const betragsFeld = (wert) => h("input", { type: "text", inputMode: "decimal", autocomplete: "off", placeholder: "0,00", required: true, pattern: "\\s*\\d{1,5}([.,]\\d{1,2})?\\s*", title: "Zum Beispiel 4,50", value: wert ?? "" });
+  const betragLesen = (feld) => Number(feld.value.trim().replace(",", "."));
+
+  function bargeldAendern() {
+    const bar = Rechnen.bargeld(daten, tag()), wert = betragsFeld();
+    const was = h("select", null, ...[["neu", "So viel habe ich jetzt insgesamt"], ["plus", "Dazugekommen"], ["minus", "Weggegangen"]].map(([k, text]) => h("option", { value: k }, text)));
+    dialog(h("form", { onsubmit: (e) => {
+      e.preventDefault();
+      const zahl = betragLesen(wert), jetzt = { zeit: new Date().toISOString(), tag: tag() };
+      aendern((z) => {
+        if (!bar || was.value === "neu") z.bargeld = { ...jetzt, betrag: zahl, korrekturen: [] };
+        else z.bargeld.korrekturen.push({ ...jetzt, betrag: was.value === "plus" ? zahl : -zahl });
+      });
+    } },
+      h("h2", null, bar ? "Bargeld ändern" : "Bargeld eintragen"),
+      bar ? h("p", null, "Aktuell: ", h("strong", null, geld(bar.stand))) : h("p", null, "Zähl einmal, wie viel Bargeld du gerade hast."),
+      bar && h("label", null, h("span", null, "Was hat sich geändert?"), was),
+      h("label", null, h("span", null, "Betrag in Euro"), wert),
+      h("p", { className: "leise" }, "Das ändert nicht dein Tagesbudget. Ausgaben trägst du über „Ausgabe eintragen“ ein, mit dem Haken „Bar“."),
+      h("button", { className: "knopf" }, "Speichern")),
+      bar && h("details", null, h("summary", null, `Seit dem Zählen am ${datum(daten.bargeld.tag)} (${bar.bewegungen.length})`), zeile("Gezählt", geld(daten.bargeld.betrag)), ...bar.bewegungen.map((x) => zeile(x.name, geld(x.betrag), datum(x.tag)))));
+    wert.focus();
+  }
+  function bargeldZeile() {
+    const bar = Rechnen.bargeld(daten, tag());
+    return h("button", { className: "zeile", type: "button", onclick: bargeldAendern },
+      h("span", null, "Bargeld", h("small", null, bar ? "antippen zum Ändern" : "noch nicht eingetragen, antippen")), h("span", null, bar ? betrag(bar.stand) : "eintragen ›"));
+  }
+
   // ---------- Eigene Eintraege ----------
 
   function eintragen(alt) {
-    const wert = h("input", { type: "text", inputMode: "decimal", autocomplete: "off", placeholder: "0,00", required: true, pattern: "\\s*\\d{1,5}([.,]\\d{1,2})?\\s*", title: "Zum Beispiel 4,50", value: alt ? Math.abs(alt.betrag).toFixed(2).replace(".", ",") : "" });
+    const wert = betragsFeld(alt && Math.abs(alt.betrag).toFixed(2).replace(".", ","));
     const notiz = h("input", { type: "text", maxLength: 60, autocomplete: "off", placeholder: "z. B. Mittagessen", value: alt?.notiz || "" });
     const kat = h("select", null, ...Auswerten.kategorien.map((k) => h("option", { value: k, selected: k === (alt?.kategorie || "Sonstiges") }, k)));
     const wann = h("input", { type: "date", required: true, min: Rechnen.beginn(daten), max: tag(), value: alt?.tag || tag() });
-    const zurueck = h("input", { type: "checkbox", checked: alt?.betrag > 0 }), einmalig = h("input", { type: "checkbox", checked: Boolean(alt?.einmalig) });
+    const zurueck = h("input", { type: "checkbox", checked: alt?.betrag > 0 }), einmalig = h("input", { type: "checkbox", checked: Boolean(alt?.einmalig) }), bar = h("input", { type: "checkbox", checked: Boolean(alt?.bar) });
     const loeschen = h("button", { className: "knopf zweit", type: "button", onclick: () => {
       if (loeschen.textContent === "Löschen") loeschen.textContent = "Wirklich löschen?";
       else aendern((z) => { z.eintraege = z.eintraege.filter((e) => e.id !== alt.id); });
     } }, "Löschen");
     dialog(h("form", { onsubmit: (e) => {
       e.preventDefault();
-      const zahl = Number(wert.value.trim().replace(",", "."));
+      const zahl = betragLesen(wert);
       if (!zahl) { wert.value = ""; wert.reportValidity(); return; }
-      const neu = { id: alt?.id || crypto.randomUUID(), tag: wann.value, betrag: zurueck.checked ? zahl : -zahl, notiz: notiz.value.trim(), kategorie: kat.value, einmalig: einmalig.checked };
+      const neu = { id: alt?.id || crypto.randomUUID(), tag: wann.value, betrag: zurueck.checked ? zahl : -zahl, notiz: notiz.value.trim(), kategorie: kat.value, einmalig: einmalig.checked, bar: bar.checked, angelegt: alt ? alt.angelegt : new Date().toISOString() };
       aendern((z) => { z.eintraege = [...z.eintraege.filter((x) => x.id !== neu.id), neu]; });
     } },
       h("h2", null, alt ? "Eintrag ändern" : "Ausgabe eintragen"),
       h("label", null, h("span", null, "Betrag in Euro"), wert), h("label", null, h("span", null, "Notiz (freiwillig)"), notiz),
       h("label", null, h("span", null, "Kategorie"), kat), h("label", null, h("span", null, "Datum"), wann),
+      h("label", { className: "haken" }, bar, h("span", null, "Bar (ändert auch dein Bargeld)")),
       h("label", { className: "haken" }, zurueck, h("span", null, "Geld zurück (erhöht das Guthaben)")),
       h("label", { className: "haken" }, einmalig, h("span", null, "Einmalig, nicht in den Trend einrechnen")),
       h("button", { className: "knopf" }, "Speichern")), alt && loeschen);
@@ -296,7 +328,7 @@
   // ---------- 1. Heute ----------
 
   function heute() {
-    const t = tag(), b = Rechnen.budget(daten, t), v = Rechnen.verfuegbar(daten.konten);
+    const t = tag(), b = Rechnen.budget(daten, t), v = Rechnen.verfuegbar(daten, t);
     const meine = Rechnen.variable(daten).filter((x) => x.eintrag).reverse().sort((x, y) => (x.kauftag < y.kauftag ? 1 : x.kauftag > y.kauftag ? -1 : 0));
     const liste = meine.filter((x) => x.kauftag === t), frueher = meine.filter((x) => x.kauftag !== t);
     return [
@@ -310,8 +342,8 @@
         karte(h("div", { className: "leise" }, "Heute ausgegeben"), h("div", { className: "zahl" }, geld(b.heuteAusgegeben)))),
       h("h2", null, "Heute eingetragen"), karte(liste.length ? buchungsListe(liste) : h("p", { className: "leise" }, "Heute noch nichts eingetragen.")),
       frueher.length > 0 && h("details", { className: "karte" }, h("summary", null, `Frühere Einträge (${frueher.length})`), buchungsListe(frueher)),
-      h("h2", null, "Konten"),
-      karte(...daten.konten.filter((k) => k.saldo || k.vorgemerkt).map((k) => zeile(k.bank, betrag(k.saldo + k.vorgemerkt), k.name)),
+      h("h2", null, "Konten und Bargeld"),
+      karte(...daten.konten.filter((k) => k.saldo || k.vorgemerkt).map((k) => zeile(k.bank, betrag(k.saldo + k.vorgemerkt), k.name)), bargeldZeile(),
         v.dispo > 0 && zeile("Dispo-Rahmen", geld(v.dispo), "geliehenes Geld, oben nicht mitgezählt")),
       standZeile(),
     ];
@@ -356,13 +388,13 @@
     const enden = a.verlauf.map((x, i) => [x, b.verlauf[i]]).filter(([x], i, alle) => i === alle.length - 1 || x.tag.slice(0, 7) !== alle[i + 1][0].tag.slice(0, 7));
     const naechste = Rechnen.termine(daten, t, ziel);
     return [
-      h("h1", null, "Prognose"), h("label", null, h("span", null, "Kontostand am"), eingabe),
+      h("h1", null, "Prognose"), h("label", null, h("span", null, "Geld am"), eingabe),
       h("div", { className: "paar" }, variante("r1", "Budget eingehalten", "Du gibst genau dein Tagesbudget aus.", a), variante("r2", "Wie zuletzt", `Trend der letzten 30 Tage: ${geld(b.trendProTag)} am Tag.`, b)),
       karte(h("div", { className: "legende" }, h("span", null, h("span", { className: "strich r1" }), "Budget eingehalten"), h("span", null, h("span", { className: "strich r2" }), "Wie zuletzt")), kurve(a.verlauf, b.verlauf)),
       h("details", { className: "karte" }, h("summary", null, "Als Tabelle"), h("table", null, h("thead", null, h("tr", null, h("th", null, "Am"), h("th", null, "Budget"), h("th", null, "Wie zuletzt"))),
         h("tbody", null, ...enden.map(([x, y]) => h("tr", null, h("td", null, datum(x.tag)), h("td", null, ganz(x.stand)), h("td", null, ganz(y.stand))))))),
       h("details", { className: "karte" }, h("summary", null, `Eingerechnete Zahlungen (${naechste.length})`), ...naechste.slice(0, 80).map((x) => zeile(x.name, geld(x.betrag / 100), datum(x.tag)))),
-      h("p", { className: "leise" }, "Alle Konten zusammen, ohne Dispo-Rahmen. Bar erhaltenes Geld ist nicht eingerechnet."),
+      h("p", { className: "leise" }, daten.bargeld ? "Alle Konten und dein Bargeld zusammen, ohne Dispo-Rahmen." : "Alle Konten zusammen, ohne Dispo-Rahmen. Bargeld ist nicht eingerechnet."),
     ];
   }
 
@@ -423,6 +455,7 @@
       h("h2", null, "Tagesbudget"),
       karte(stufen.map((x) => h("div", { className: "zeile" }, h("span", null, `${geld(x.betrag)} pro Tag`, h("small", null, "ab " + datum(x.ab))), stufen.length > 1 ? h("button", { className: "knopf zweit", type: "button", onclick: () => aendern((z) => { z.budget = z.budget.filter((y) => y.ab !== x.ab); }) }, "Löschen") : "")),
         h("button", { className: "knopf", type: "button", onclick: budgetAendern }, "Betrag ändern")),
+      h("h2", null, "Fixe Einnahmen und Ausgaben"), karte(fixTabelle()),
       h("h2", null, "Fixkosten"), karte(laufend(["fix"]).map(reihe), h("div", { className: "zeile summe" }, h("span", null, "Umgerechnet pro Monat"), h("span", null, geld(proMonat)))),
       h("h2", null, "Regelmäßige Einnahmen"), karte(laufend(["einnahme"]).map(reihe), zustand.geplant.filter((g) => g.bar).map((g) => zeile(g.titel, geld(g.betrag), `bar, am ${g.tag}. des Monats`))),
       h("h2", null, "Sparen"), karte(laufend(["sparen", "umbuchung"]).map(reihe), zustand.geplant.filter((g) => !g.bar).map((g) => zeile(g.titel, geld(g.betrag), `am ${g.tag}. des Monats`))),
@@ -435,6 +468,18 @@
         h("button", { className: "knopf zweit", type: "button", onclick: schluesselLaden }, "Öffentlichen Schlüssel herunterladen"),
         h("button", { className: "knopf zweit", type: "button", onclick: sperren }, "Jetzt sperren")),
     ];
+  }
+
+  function fixTabelle() {
+    const f = Rechnen.fixMonat(daten), positiv = (x) => geld(Math.abs(x));
+    const posten = (x, spalte) => h("tr", null, h("td", null, x.name, (x.bar || x.monate > 1) && h("small", null, x.bar ? "bar" : `alle ${x.monate} Monate, umgerechnet`)),
+      h("td", null, spalte === 1 ? geld(x.betrag) : ""), h("td", null, spalte === 2 ? geld(-x.betrag) : ""));
+    const ergebnis = (text, wert) => h("tr", { className: "summe" }, h("td", null, text), h("td", { colSpan: 2 }, betrag(wert)));
+    return h("table", { className: "gegenueber" }, h("thead", null, h("tr", null, h("th", null, "Pro Monat"), h("th", null, "Einnahmen"), h("th", null, "Ausgaben"))),
+      h("tbody", null, f.einnahmen.map((x) => posten(x, 1)), f.ausgaben.map((x) => posten(x, 2)),
+        h("tr", { className: "summe" }, h("td", null, "Summe"), h("td", null, positiv(f.summen.einnahmen)), h("td", null, positiv(f.summen.ausgaben))),
+        ergebnis("Bleibt", f.summen.bleibt),
+        f.summen.sparen !== 0 && [h("tr", null, h("td", null, "Regelmäßiges Sparen"), h("td", null, ""), h("td", null, geld(-f.summen.sparen))), ergebnis("Bleibt nach Sparen", f.summen.nachSparen)]));
   }
 
   function budgetAendern() {

@@ -234,10 +234,10 @@ const Auswerten = (() => {
     return treffer ? treffer[0] : b.name ? "Sonstiges" : "Ohne Namen";
   }
 
-  // welt: Ergebnis von laden(). zustand: {regeln, beendet, geplant, budget, kategorien, eintraege}. Gibt alles fuer Rechnen zurueck.
+  // welt: Ergebnis von laden(). zustand: {regeln, beendet, geplant, budget, kategorien, eintraege, bargeld}. Gibt alles fuer Rechnen zurueck.
   function einordnen(welt, zustand, stand) {
     const { ibans, inhaber } = welt;
-    const { regeln = [], beendet = [], geplant = [], budget = [], kategorien = [], eintraege = [] } = zustand;
+    const { regeln = [], beendet = [], geplant = [], budget = [], kategorien = [], eintraege = [], bargeld = null } = zustand;
     const buchungen = welt.buchungen.map((b) => ({ ...b, einmalig: false, intern: false }));
     const setze = (b, art, grund) => { b.art = art; b.grund = grund; };
     const offen = () => buchungen.filter((b) => !b.art);
@@ -278,7 +278,10 @@ const Auswerten = (() => {
     }
     for (const b of offen()) {
       if (b.betrag < 0 && /ENTGELT|ABSCHLUSS|FEES|TAXE/i.test(b.typ) && !/AUSZAHL/i.test(b.typ)) setze(b, "fix", "Kontogebühr/Zinsen");
-      else if (b.betrag < 0 && ABHEBUNG.test(b.typ + " " + b.name)) setze(b, "umbuchung", "Bargeld abgehoben"); // neutral
+      else if (b.betrag < 0 && ABHEBUNG.test(b.typ + " " + b.name)) {
+        setze(b, "umbuchung", "Bargeld abgehoben"); // neutral
+        b.abhebung = true;
+      }
     }
 
     // 3. Fester Takt: Fixkosten und regelmaessige Einnahmen.
@@ -316,7 +319,7 @@ const Auswerten = (() => {
     }
 
     // 5. Geld, das die verbundenen Konten regelmaessig verlaesst (Sparen, Ruecklagen), und Reihen mit bekanntem Takt.
-    const abfluss = buchungen.filter((b) => EIGENES.includes(b.art) && b.betrag < 0 && b.grund !== "Bargeld abgehoben" && b.iban && !(b.iban in ibans));
+    const abfluss = buchungen.filter((b) => EIGENES.includes(b.art) && b.betrag < 0 && !b.abhebung && b.iban && !(b.iban in ibans));
     for (const r of wiederkehrend(abfluss, stand)) {
       const neu = r.buchungen[r.buchungen.length - 1];
       if (r.takt !== "monatlich" || neu.intern) continue;
@@ -330,7 +333,7 @@ const Auswerten = (() => {
     reihen = reihen.map(({ buchungen: liste, ...r }) => ({ ...r, art: liste[liste.length - 1].art,
       status: beendet.some((e) => r.name.toLowerCase().includes(e.name.toLowerCase()) && r.letzte <= e.seit) ? "beendet" : r.status }));
     for (const b of buchungen) if (!b.kategorie) b.kategorie = kategorie(b, kategorien);
-    return { stand, konten: welt.konten, buchungen, reihen, geplant, budget, eintraege };
+    return { stand, konten: welt.konten, buchungen, reihen, geplant, budget, eintraege, bargeld };
   }
 
   return { laden, einordnen, zusammenfuehren, kontostand, monatstag, naechsterTermin,
